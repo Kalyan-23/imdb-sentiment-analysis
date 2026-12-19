@@ -1,16 +1,9 @@
 import streamlit as st
 import pandas as pd
 import numpy as np
-import re
-import os
-import tempfile
-from sklearn.model_selection import train_test_split
-from sklearn.feature_extraction.text import TfidfVectorizer
-from sklearn.linear_model import LogisticRegression
-from sklearn.naive_bayes import MultinomialNB
-from sklearn.svm import LinearSVC
-from sklearn.calibration import CalibratedClassifierCV
-from sklearn.metrics import accuracy_score, classification_report, confusion_matrix, f1_score
+from pathlib import Path
+from html import escape
+from sentiment import clean_text, contributions, predict_with_model, train_all_models
 import matplotlib.pyplot as plt
 import matplotlib.patches as mpatches
 import seaborn as sns
@@ -375,11 +368,6 @@ footer { visibility: hidden; }
 
 
 # ── Helpers ───────────────────────────────────────────────────
-def clean_text(text):
-    text = re.sub(r'<.*?>', '', str(text))
-    text = re.sub(r'[^a-zA-Z\s]', '', text)
-    return text.lower().strip()
-
 def get_intensity(prob_positive):
     return int(prob_positive * 100)
 
@@ -394,81 +382,6 @@ def intensity_color(score):
     if score >= 65: return "#00ffe5"
     elif score >= 45: return "#f5ff00"
     else: return "#ff2d78"
-
-
-@st.cache_resource(show_spinner=False)
-def train_all_models(csv_path):
-    df = pd.read_csv(csv_path)
-    df.columns = [c.strip() for c in df.columns]
-    review_col    = next((c for c in df.columns if 'review'    in c.lower()), df.columns[0])
-    sentiment_col = next((c for c in df.columns if 'sentiment' in c.lower()), df.columns[1])
-    df = df.rename(columns={review_col: 'review', sentiment_col: 'sentiment'})
-    df['clean'] = df['review'].apply(clean_text)
-    df['label'] = (df['sentiment'].str.lower() == 'positive').astype(int)
-    df['review_length'] = df['review'].apply(lambda x: len(str(x).split()))
-
-    X_train, X_test, y_train, y_test = train_test_split(
-        df['clean'], df['label'], test_size=0.2, random_state=42
-    )
-
-    tfidf = TfidfVectorizer(max_features=10000, ngram_range=(1, 2), stop_words='english')
-    X_tr  = tfidf.fit_transform(X_train)
-    X_te  = tfidf.transform(X_test)
-
-    results = {}
-
-    # Logistic Regression
-    lr = LogisticRegression(max_iter=1000)
-    t0 = time.time()
-    lr.fit(X_tr, y_train)
-    lr_time = round(time.time() - t0, 2)
-    lr_pred = lr.predict(X_te)
-    results['Logistic Regression'] = {
-        'model': lr, 'acc': accuracy_score(y_test, lr_pred),
-        'f1': f1_score(y_test, lr_pred),
-        'cm': confusion_matrix(y_test, lr_pred),
-        'time': lr_time,
-        'report': classification_report(y_test, lr_pred, target_names=['Negative','Positive'], output_dict=True)
-    }
-
-    # Naive Bayes
-    nb = MultinomialNB(alpha=0.1)
-    t0 = time.time()
-    nb.fit(X_tr, y_train)
-    nb_time = round(time.time() - t0, 2)
-    nb_pred = nb.predict(X_te)
-    results['Naive Bayes'] = {
-        'model': nb, 'acc': accuracy_score(y_test, nb_pred),
-        'f1': f1_score(y_test, nb_pred),
-        'cm': confusion_matrix(y_test, nb_pred),
-        'time': nb_time,
-        'report': classification_report(y_test, nb_pred, target_names=['Negative','Positive'], output_dict=True)
-    }
-
-    # SVM (calibrated for probability)
-    svm_base = LinearSVC(max_iter=2000)
-    svm = CalibratedClassifierCV(svm_base)
-    t0 = time.time()
-    svm.fit(X_tr, y_train)
-    svm_time = round(time.time() - t0, 2)
-    svm_pred = svm.predict(X_te)
-    results['SVM'] = {
-        'model': svm, 'acc': accuracy_score(y_test, svm_pred),
-        'f1': f1_score(y_test, svm_pred),
-        'cm': confusion_matrix(y_test, svm_pred),
-        'time': svm_time,
-        'report': classification_report(y_test, svm_pred, target_names=['Negative','Positive'], output_dict=True)
-    }
-
-    best_model_name = max(results, key=lambda k: results[k]['acc'])
-    return tfidf, results, best_model_name, df
-
-
-def predict_with_model(text, tfidf, model):
-    vec  = tfidf.transform([clean_text(text)])
-    pred = model.predict(vec)[0]
-    prob = model.predict_proba(vec)[0]
-    return pred, prob
 
 
 # ── Matplotlib Cyberpunk Style ────────────────────────────────
@@ -514,6 +427,7 @@ with st.sidebar:
                 color:#4a7a8a;letter-spacing:0.12em;margin-bottom:0.5rem">
         // LOAD DATASET
     </div>""", unsafe_allow_html=True)
+    demo = st.checkbox("Try 24 example reviews")
     uploaded = st.file_uploader("Upload IMDB Dataset CSV", type=["csv"])
     st.markdown("---")
     st.markdown("""
@@ -530,7 +444,7 @@ with st.sidebar:
     st.markdown("""
     <div class="sidebar-info" style="border-left-color:#f5ff00">
     <b style="color:#f5ff00">// ACTIVE MODULES</b><br><br>
-    <span style="color:#00ffe5">▸</span> 3-Model Neural Comparison<br>
+    <span style="color:#00ffe5">▸</span> Three-classifier comparison<br>
     <span style="color:#00ffe5">▸</span> Sentiment Intensity Grid<br>
     <span style="color:#00ffe5">▸</span> Review Length Analysis<br>
     <span style="color:#00ffe5">▸</span> Text Preprocessing Viz
@@ -542,13 +456,20 @@ with st.sidebar:
 st.markdown('<div class="hero-title">Sentiment Analyzer</div>', unsafe_allow_html=True)
 st.markdown('<div class="hero-sub">// LR ◈ NAIVE BAYES ◈ SVM &nbsp;·&nbsp; INTENSITY MATRIX &nbsp;·&nbsp; CORPUS ANALYSIS &nbsp;·&nbsp; PREPROCESSING NODE</div>', unsafe_allow_html=True)
 
-if uploaded:
-    tmp_path = os.path.join(tempfile.gettempdir(), "imdb_dataset.csv")
-    with open(tmp_path, "wb") as f:
-        f.write(uploaded.read())
-
-    with st.spinner("⚡ Initializing neural grid... training 3 models on 50,000 reviews"):
-        tfidf, results, best_model_name, df = train_all_models(tmp_path)
+if uploaded or demo:
+    payload = uploaded.getvalue() if uploaded else Path(__file__).with_name("demo.csv").read_bytes()
+    if not uploaded:
+        st.info("Synthetic sample for exploring the interface. Scores here do not measure IMDb performance.")
+    try:
+        if st.session_state.get("training_data") != payload:
+            with st.spinner("Training and evaluating three classifiers…"):
+                trained = train_all_models(payload)
+            st.session_state.training_result = trained
+            st.session_state.training_data = payload
+        tfidf, results, best_model_name, df = st.session_state.training_result
+    except (ValueError, UnicodeError, pd.errors.ParserError) as error:
+        st.error(f"Check your CSV. {error}")
+        st.stop()
 
     st.success(f"✅ GRID ONLINE — {len(df):,} reviews processed · DOMINANT ALGORITHM: {best_model_name}")
 
@@ -724,6 +645,14 @@ if uploaded:
             if review_input.strip():
                 model = results[selected_model]['model']
                 pred, prob = predict_with_model(review_input, tfidf, model)
+                with st.expander("Which phrases influenced logistic regression?", expanded=True):
+                    terms = contributions(review_input, tfidf, results["Logistic Regression"]["model"])
+                    if terms:
+                        st.caption("Positive values favour a positive review. These are log-odds contributions from the logistic model, even if you selected another classifier.")
+                        st.dataframe(pd.DataFrame(terms[:8], columns=["Term", "Contribution"]),
+                                     hide_index=True, use_container_width=True)
+                    else:
+                        st.warning("No words matched the training vocabulary. The prediction is only a baseline.")
                 pos_prob   = prob[1]
                 neg_prob   = prob[0]
                 intensity  = get_intensity(pos_prob)
@@ -901,8 +830,8 @@ if uploaded:
 
         st.markdown("""<div style="font-family:'Share Tech Mono',monospace;font-size:0.72rem;
             color:#4a7a8a;letter-spacing:0.12em;margin:1rem 0 0.4rem">
-            // LENGTH vs CONFIDENCE SCATTER (n=500)</div>""", unsafe_allow_html=True)
-        sample_df = df.sample(500, random_state=42).copy()
+            // LENGTH vs CONFIDENCE SCATTER (up to 500 reviews)</div>""", unsafe_allow_html=True)
+        sample_df = df.sample(min(len(df), 500), random_state=42).copy()
         model = results[best_model_name]['model']
         vecs  = tfidf.transform(sample_df['clean'])
         probs = model.predict_proba(vecs)[:, 1]
@@ -962,7 +891,7 @@ if uploaded:
                     ▼ PRE-PROCESS // RAW</div>""", unsafe_allow_html=True)
                 st.markdown(f'<div class="clean-box" style="color:#ff2d78;'
                             f'border-left-color:#ff2d78;text-shadow:0 0 6px rgba(255,45,120,0.4)">'
-                            f'{clean_input}</div>', unsafe_allow_html=True)
+                            f'{escape(clean_input)}</div>', unsafe_allow_html=True)
                 st.caption(f"CHARS: {len(clean_input)} · TOKENS: {word_count_before}")
 
             with col_a:
@@ -979,7 +908,7 @@ if uploaded:
 
             stages = [
                 ("01", "HTML STRIP",       "Removed `<b>`, `<br>` and all HTML markup tags"),
-                ("02", "SPECIAL CHARS",    "Purged `!!!`, `??`, `100%`, `😅`, `#`, apostrophes"),
+                ("02", "SPECIAL CHARS",    "Expand negative contractions before removing punctuation"),
                 ("03", "LOWERCASE NORM",   "All chars converted to lowercase encoding"),
                 ("04", "WHITESPACE TRIM",  "Leading/trailing whitespace removed"),
             ]
