@@ -29,3 +29,15 @@ class ReviewTests(unittest.TestCase):
         self.assertAlmostEqual(sum(t[1] for t in terms)+lr.intercept_[0], lr.decision_function(b)[0])
         for result in models.values():
             self.assertEqual(result["cm"].sum(), 5)
+
+
+    def test_reproducible_cross_validation(self):
+        from evaluate import evaluate
+        report = evaluate(SAMPLE, folds=3)
+        self.assertEqual(report, evaluate(SAMPLE, folds=3))
+        self.assertEqual(report["reviews"], 24)
+        for model in report["metrics"].values():
+            self.assertTrue(0 <= model["balanced_accuracy"]["mean"] <= 1)
+            self.assertGreaterEqual(model["log_loss"]["mean"], 0)
+        with self.assertRaises(ValueError):
+            evaluate(SAMPLE, folds=1)

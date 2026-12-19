@@ -8,7 +8,7 @@ import pandas as pd
 from sklearn.calibration import CalibratedClassifierCV
 from sklearn.feature_extraction.text import ENGLISH_STOP_WORDS, TfidfVectorizer
 from sklearn.linear_model import LogisticRegression
-from sklearn.metrics import accuracy_score, classification_report, confusion_matrix, f1_score
+from sklearn.metrics import accuracy_score, balanced_accuracy_score, classification_report, confusion_matrix, f1_score, log_loss
 from sklearn.model_selection import train_test_split
 from sklearn.naive_bayes import MultinomialNB
 from sklearn.svm import LinearSVC
@@ -55,7 +55,7 @@ def train_all_models(content):
     features = tfidf.fit_transform(train.clean)
     holdout = tfidf.transform(test.clean)
     models = {
-        "Logistic Regression": LogisticRegression(max_iter=1000),
+        "Logistic Regression": LogisticRegression(max_iter=1000, random_state=42),
         "Naive Bayes": MultinomialNB(alpha=0.1),
         "SVM": CalibratedClassifierCV(LinearSVC(max_iter=3000, random_state=42, dual=True)),
     }
@@ -69,11 +69,14 @@ def train_all_models(content):
             "model": model, "time": duration,
             "acc": accuracy_score(test.label, pred),
             "f1": f1_score(test.label, pred, zero_division=0),
+            "macro_f1": f1_score(test.label, pred, average="macro", zero_division=0),
+            "balanced_accuracy": balanced_accuracy_score(test.label, pred),
+            "log_loss": log_loss(test.label, model.predict_proba(holdout), labels=[0, 1]),
             "cm": confusion_matrix(test.label, pred),
             "report": classification_report(test.label, pred, target_names=["Negative", "Positive"],
                                             output_dict=True, zero_division=0),
         }
-    return tfidf, results, max(results, key=lambda name: results[name]["acc"]), df
+    return tfidf, results, max(results, key=lambda name: (results[name]["balanced_accuracy"], results[name]["macro_f1"])), df
 
 
 def predict_with_model(text, tfidf, model):

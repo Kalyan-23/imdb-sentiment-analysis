@@ -80,3 +80,14 @@ Select **Try 24 example reviews** to explore the app with [synthetic examples](d
 </details>
 
 Built with Python, Streamlit, scikit-learn, pandas, NumPy, Matplotlib and Seaborn. Dataset credit goes to the [Kaggle contributor](https://www.kaggle.com/datasets/lakshmi25npathi/imdb-dataset-of-50k-movie-reviews).
+
+## Reproducible model benchmark
+
+Run `python evaluate.py "IMDB Dataset.csv" --folds 5` to obtain a JSON report of
+mean and standard deviation across stratified folds (accuracy, balanced accuracy,
+macro F1 and log loss). TF-IDF is learned only on training data in each fold,
+including the SVM's inner calibration folds. The Streamlit holdout comparison now
+selects the top model by balanced accuracy, using macro F1 to break ties.
+
+`python evaluate.py demo.csv --folds 3` is a quick synthetic-data smoke test, not
+an IMDb performance estimate. Run `python -m unittest -v` for regression tests.
